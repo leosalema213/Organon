@@ -1,5 +1,9 @@
 # Contrato de dados e migrações pendentes
 
+## Som de fundo no leitor — 08/12/2026
+
+- `settings.readerAudioFrequency` guarda a última frequência binaural válida, número finito de 1 a 40 Hz. `preferences()` aplica 7 Hz a perfis/backups antigos e valores inválidos. O campo integra o snapshot pessoal versão 1, exportação/importação e payload JSONB de sincronização por meio das preferências, sem mudança de tabela ou necessidade de SQL. Tipo de som, volume e reprodução continuam temporários. Fluxo e validação em [AUDIO-DO-LEITOR.md](AUDIO-DO-LEITOR.md).
+
 ## Página de quadro no caderno — 11/11/2026
 
 - **Publicação conferida:** `0.8.0` publicada pelo CI após aceite explícito do preview 2. [Execução 43026443606](https://github.com/leosalema213/Organon/actions/runs/43026443606) aprovada; Releases públicas e tags do commit `b1623f1cd754ae9727e3fd05cb4d04c1242e659d` conferidas em Organon/app-estudos. Digests/checksums iguais nos quatro instaladores; AppUpdates real ofereceu a final para 0.7.9 e 0.8.0-preview.2 nos dois canais. Detalhes em `BUILD-E-PUBLICACAO.md`. A publicação não aplica o SQL de compatibilidade nem valida o Supabase real; essas duas pendências continuam abertas. Os itens abaixo são histórico do lote.
@@ -444,6 +448,14 @@ Ao criar novos campos, registrar formato/defaults, compatibilidade de leitura, t
 - Preview `0.6.8-preview.2` gerado em 09/11/2026: manifesto completo de 219 arquivos conferido por tamanho/SHA-256 no ASAR; executável real abriu Meu dia com conta ativada, sem erros JavaScript ou falhas de carregamento, em perfil temporário. Mantidas as compilações locais preview.2 e preview.1. Validações funcionais anteriores reaproveitadas; validação do usuário no instalador pendente, sem commit ou publicação.
 - Após o aceite do preview e autorização para publicar, final `0.6.8` preparada em 09/11/2026 pelo script oficial: 219 arquivos do ASAR conferidos por tamanho/SHA-256, instalador e alias de compatibilidade com checksums, abertura do executável real aprovada em perfil temporário. Mantidas localmente `0.6.8` e `0.6.8-preview.2`; testes funcionais aprovados no preview reaproveitados. Catálogo assinado dos plugins da `0.6.7` preservado, sem alteração de versões/conteúdo dos pacotes.
 
+
+### Sincronização pessoal entre instalações
+
+- Abrir, fechar e preparar automaticamente o bloco do dia não publicam nova revisão por si só. `active` continua salvo no perfil, no backup e no snapshot quando há envio; a comparação de conteúdo ignora esse campo. Tempo estudado e conclusões continuam sincronizados por `records`.
+- `cloud-state.json.localContentChecksum` registra o conteúdo local no momento em que a instalação confirma uma revisão, inclusive quando a restauração acrescenta defaults ou mantém plugins já instalados. A referência vale somente para o mesmo proprietário, revisão e checksum remoto. Em perfis antigos o campo começa ausente; não é exportado nem enviado. Uma edição posterior ainda é detectada; revisões realmente divergentes mantêm a janela de escolha.
+- Snapshots novos podem incluir `organonFiles.sections`, um índice de SHA-256 por caminho do JSON. A conferência inicial lê a revisão, os checksums, o índice e o estado pequeno do cronômetro. Ao aceitar a nuvem, o Organon usa dados locais com o mesmo hash e busca apenas as partes ausentes por projeções JSON fixadas na revisão e checksum escolhidos. Listas de até 12 planos, cadernos, livros, notas ou tipos de atividade usam itens individuais. Listas maiores e os dados do Anki usam seções. A montagem respeita a ordem e as remoções da versão online e é conferida contra o checksum completo antes de aplicar.
+- Backups online anteriores ao índice continuam legíveis e ainda exigem baixar o JSON completo quando a cópia diverge; o próximo envio com edição grava o índice. Versões anteriores do app ignoram o índice dentro de `organonFiles`. O índice não entra no documento local ou em backups exportados. O mesmo bucket, RPC de escrita com revisão e regras de acesso são usados; não há DDL nem alteração remota necessária.
+- Imagens e partes de arquivos presentes na cópia local podem ser reaproveitadas por hash. Livros e mídia íntegros são mantidos; arquivos ausentes ou corrompidos são recuperados da nuvem. Se a revisão mudar antes da leitura, uma nova escolha é pedida; falhas de rede ou integridade não confirmam a restauração. A recuperação `before-cloud-*.json` continua disponível ao aplicar a cópia escolhida.
 
 ### Data de criação no Explorar do Anki
 

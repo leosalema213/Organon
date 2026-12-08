@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "version": "0.8.2",
-  "preview": "0.8.2-preview.2",
+  "version": "0.8.3",
+  "preview": "0.8.3-preview.3",
   "approved": true,
-  "approvedAt": "2026-11-16T17:24:20.215Z",
-  "sourceSha256": "355341b148bda4e5542490b757a9654f003b650337d3e8a3ca8b2bb63d6172d1",
-  "installerSha256": "f5a0f8c95029803729101b532821d339771a6d3153f1da6ab7ea3509d9d20a9b"
+  "approvedAt": "2026-12-08T14:49:00.956Z",
+  "sourceSha256": "fa05ffee20a018e490aa7e767de5bc84a2935e645a28f0d1359787bee1609c0b",
+  "installerSha256": "33c3a1f08bb90d0f33eb4e56868e00bbb9f9bb75ce1273868db879d7b95cd942"
 }

@@ -11,7 +11,7 @@ import { findBookShares, personalBookCopy, removeBookShares, useSharedBooks } fr
 const PdfReader = lazy(() => import('./PdfReader.jsx'));
 const ReflowReader = lazy(() => import('./ReflowReader.jsx'));
 
-function BookReader({ book, downloadSharedBook, onChange, onClose, saveError, onAnki, Modal }) {
+function BookReader({ book, downloadSharedBook, onChange, onClose, saveError, onAnki, Modal, readerAudioFrequency, onReaderAudioFrequencyChange }) {
   const [ready, setReady] = useState(!book.orgId), [error, setError] = useState('');
   const { orgId, id, hash } = book;
   useEffect(() => {
@@ -28,7 +28,7 @@ function BookReader({ book, downloadSharedBook, onChange, onClose, saveError, on
     <div className="modal-actions"><button className="secondary" onClick={onClose}>{error ? 'Fechar aviso' : 'Cancelar'}</button></div>
   </Modal>;
   const Reader = book.format === 'pdf' ? PdfReader : ReflowReader;
-  return <Suspense fallback={<p role="status">Preparando leitor…</p>}><Reader book={book} onChange={onChange} onClose={onClose} saveError={saveError} onAnki={onAnki} /></Suspense>;
+  return <Suspense fallback={<p role="status">Preparando leitor…</p>}><Reader book={book} onChange={onChange} onClose={onClose} saveError={saveError} onAnki={onAnki} readerAudioFrequency={readerAudioFrequency} onReaderAudioFrequencyChange={onReaderAudioFrequencyChange} /></Suspense>;
 }
 
 const bookKey = book => book.sharedKey || book.id;
@@ -48,7 +48,7 @@ function libraryByFile(personal, shared) {
   return [...byHash.values()];
 }
 
-export default function Books({ books, plans, onChange, notify, Modal, saveError, initialPlan = '', onAnki, business, user }) {
+export default function Books({ books, plans, onChange, notify, Modal, saveError, initialPlan = '', onAnki, business, user, readerAudioFrequency, onReaderAudioFrequencyChange }) {
   const [reading, setReading] = useState(null), [filter, setFilter] = useState('all'), [search, setSearch] = useState('');
   const [planFilter, setPlanFilter] = useState(initialPlan), [editing, setEditing] = useState(null), [deleting, setDeleting] = useState(null), [busy, setBusy] = useState(false);
   const [sharing, setSharing] = useState(null);
@@ -171,7 +171,7 @@ export default function Books({ books, plans, onChange, notify, Modal, saveError
     {source !== 'personal' && shared.loading && <p className="muted" role="status">Buscando livros compartilhados…</p>}
     {!visible.length && (source === 'personal' || !shared.loading) && <p className="books-empty">{library.length || source === 'shared' ? 'Nenhum livro com esses filtros.' : 'Importe seus livros. Eles também podem ficar independentes dos planos.'}</p>}
     {sharing && sharing.userId === user?.id && (sharing.book ? <ShareBook key={user.id} userId={user.id} api={business.api} spaces={business.spaces} book={sharing.book} onClose={() => setSharing(null)} notify={notify} /> : <ShareResources key={user.id} userId={user.id} api={business.api} spaces={business.spaces} module="books" resources={sharing.books} onClose={() => setSharing(null)} notify={notify} />)}
-    {current && <BookReader key={bookKey(current)} book={current} downloadSharedBook={business.api.downloadSharedBook} onChange={change => patchBook(current, change)} onClose={() => setReading(null)} saveError={current.orgId ? sharedSaveError : saveError} onAnki={onAnki ? () => onAnki(current) : undefined} Modal={Modal} />}
+    {current && <BookReader key={bookKey(current)} readerAudioFrequency={readerAudioFrequency} onReaderAudioFrequencyChange={onReaderAudioFrequencyChange} book={current} downloadSharedBook={business.api.downloadSharedBook} onChange={change => patchBook(current, change)} onClose={() => setReading(null)} saveError={current.orgId ? sharedSaveError : saveError} onAnki={onAnki ? () => onAnki(current) : undefined} Modal={Modal} />}
     {editing && <Modal title="Editar livro" onClose={() => setEditing(null)} small><form className="book-link-form" onSubmit={e => { e.preventDefault(); if (!editing.title.trim()) return; patch(editing.id, { title: editing.title.trim(), planIds: editing.planIds }); setEditing(null); }}><label>Título<input required maxLength={300} value={editing.title} onChange={e => setEditing({ ...editing, title: e.target.value })} /></label><p>Escolha quantos planos quiser. Sem seleção, o livro permanece independente.</p>{plans.map(plan => <label className="book-plan-check" key={plan.id}><input type="checkbox" checked={editing.planIds.includes(plan.id)} onChange={e => setEditing({ ...editing, planIds: e.target.checked ? [...editing.planIds, plan.id] : editing.planIds.filter(id => id !== plan.id) })} />{plan.name}</label>)}<div className="modal-actions"><button type="button" onClick={() => setEditing(null)}>Cancelar</button><button className="primary" type="submit" disabled={!editing.title.trim()}>Salvar alterações</button></div></form></Modal>}
     {deleting && <Modal title={deleting.orgId ? 'Excluir compartilhamento?' : 'Excluir este livro?'} onClose={() => { if (!deletingBusy) setDeleting(null); }} small>
       <p className="confirm-text">“{deleting.title}” {deleting.orgId ? 'será retirado dos espaços onde você publicou.' : user ? 'sairá da sua biblioteca, dos planos e do progresso. Suas publicações também serão retiradas dos espaços.' : 'sairá da sua biblioteca, dos planos e do progresso. Entre na conta para retirar publicações dos espaços.'}</p>

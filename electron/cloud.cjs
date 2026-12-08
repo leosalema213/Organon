@@ -1,11 +1,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { packDocument, unpackDocument, hash, canonical } = require('./cloud-document.cjs');
+const { packDocument, unpackDocument, hash, canonical, documentSections, sectionIndex, contentChecksum, usableIndex, joinSections } = require('./cloud-document.cjs');
 const config = require('./cloud-config.cjs');
 const { CloudFiles } = require('./cloud-files.cjs');
 const { profileFields, avatarBytes, checkAvatar } = require('./cloud-profile.cjs');
 const { mapTransfers } = require('./cloud-transfer.cjs');
 const PLUGIN_IDS = ['financeiro', 'mei'];
+const withSections = (payload, sections) => ({ ...payload, organonFiles: { ...(payload.organonFiles || { version: 1, books: {}, anki: {} }), sections } });
 
 class CloudSync {
   constructor({ directory, safeStorage, fetchImpl = fetch, readData, readPlugins, restorePlugins, emit = () => {}, skipPrompt = false, enabled = true }) {
@@ -138,7 +139,7 @@ class CloudSync {
   }
   async remote() {
     await this.token();
-    const rows = await this.request('/rest/v1/organon_sync_state?select=revision,checksum,updated_at&user_id=eq.' + this.session.user.id);
+    const rows = await this.request('/rest/v1/organon_sync_state?select=revision,checksum,updated_at,sections:payload->organonFiles->sections,active:payload->active&user_id=eq.' + this.session.user.id);
     return rows?.[0] || null;
   }
   sync() { return this.run(async () => {
@@ -219,16 +220,29 @@ class CloudSync {
     }
     const remote = await this.remote(), local = await this.snapshot();
     if (!local) return this.status();
-    if (replace && this.conflict?.revision && remote?.revision !== this.conflict.revision) { this.conflict = remote; return this.publish(); }
+    if (replace && this.conflict?.revision && (remote?.revision !== this.conflict.revision || remote.checksum !== this.conflict.checksum)) { this.conflict = remote; return this.publish(); }
     this.reportProgress('preparing');
-    const packed = packDocument(local, this.files);
-    if (remote?.checksum === packed.checksum) { this.ack(remote); return this.status(); }
-    if (remote && !replace && (this.meta.ownerId !== this.session.user.id || remote.revision !== this.meta.revision)) {
+    const sameBase = remote && this.meta.ownerId === this.session.user.id && remote.revision === this.meta.revision && remote.checksum === this.meta.checksum;
+    let packed;
+    try { packed = packDocument(local, this.files); }
+    catch (error) {
+      // Allow recovering missing files from a known online copy instead of blocking at upload preparation.
+      if (!remote || replace) throw error;
       this.conflict = remote; return this.publish();
     }
-    if (remote && !replace && packed.checksum === this.meta.checksum) {
+    const index = sectionIndex(documentSections(packed.payload)), content = contentChecksum(index);
+    const legacyEquivalent = remote && !remote.sections && Object.hasOwn(remote, 'active') &&
+      hash(canonical({ ...packed.payload, active: remote.active })) === remote.checksum;
+    if (remote && (remote.checksum === packed.checksum || legacyEquivalent ||
+      (usableIndex(remote.sections) && contentChecksum(remote.sections) === content) ||
+      (sameBase && this.meta.localContentChecksum === content))) {
+      this.ack(remote, content); return this.status();
+    }
+    if (remote && !replace && !sameBase) {
       this.conflict = remote; return this.publish();
     }
+    const payload = usableIndex(index) ? withSections(packed.payload, index) : packed.payload;
+    const checksum = hash(canonical(payload));
     const user = this.session.user.id;
     const known = new Set();
     for (let offset = 0; ; offset += 1000) {
@@ -244,26 +258,53 @@ class CloudSync {
       this.reportProgress('uploading', ++completed, pending.length);
     });
     this.reportProgress('committing');
-    const result = await this.request('/rest/v1/rpc/organon_commit_snapshot', { method: 'POST', body: { p_expected_revision: remote?.revision || 0, p_checksum: packed.checksum, p_payload: packed.payload } });
+    const result = await this.request('/rest/v1/rpc/organon_commit_snapshot', { method: 'POST', body: { p_expected_revision: remote?.revision || 0, p_checksum: checksum, p_payload: payload } });
     if (!result?.ok) { this.conflict = result?.current || { updated_at: null }; return this.publish(); }
-    this.ack(result.current);
+    this.ack(result.current, content);
     // Changes made during the upload remain pending for the next sync.
     if (canonical(await this.snapshot()) !== canonical(local)) { this.meta.pending = true; this.saveMeta(); }
     return this.status();
   }
-  ack(remote) {
-    this.meta = { ...this.meta, ownerId: this.session.user.id, revision: remote.revision, checksum: remote.checksum, lastSync: new Date().toISOString(), pending: false };
+  ack(remote, localContentChecksum) {
+    this.meta = { ...this.meta, ownerId: this.session.user.id, revision: remote.revision, checksum: remote.checksum, localContentChecksum, lastSync: new Date().toISOString(), pending: false };
     this.conflict = null; this.saveMeta(); this.publish();
   }
   chooseLocal() { return this.run(() => this.syncNow({ replace: true, link: true })); }
+  async readRemotePayload(row, localSections) {
+    const filter = `&user_id=eq.${this.session.user.id}&revision=eq.${row.revision}&checksum=eq.${row.checksum}`;
+    const read = async select => {
+      await this.token();
+      const [result] = await this.request('/rest/v1/organon_sync_state?select=' + select + filter);
+      if (result) return result;
+      this.conflict = await this.remote(); this.publish();
+      throw new Error('A cópia da nuvem mudou durante a consulta. Confira a versão atual e tente novamente.');
+    };
+    if (!usableIndex(row.sections)) return (await read('payload')).payload;
+    const byDigest = new Map(Object.entries(sectionIndex(localSections)).map(([key, digest]) => [digest, localSections[key]]));
+    if (Object.hasOwn(row, 'active')) byDigest.set(hash(canonical(row.active)), row.active);
+    const parts = new Map(Object.entries(row.sections).map(([key, digest]) => [key, byDigest.get(digest)]));
+    const missing = [...parts.keys()].filter(key => parts.get(key) === undefined);
+    // Keep projection URLs short for proxies and large documents.
+    for (let offset = 0; offset < missing.length; offset += 20) {
+      const keys = missing.slice(offset, offset + 20);
+      const result = await read(keys.map((key, i) => `part${i}:payload->${key}`).join(','));
+      keys.forEach((key, i) => parts.set(key, result[`part${i}`]));
+    }
+    return withSections(joinSections(parts), row.sections);
+  }
   download() {
     return this.run(async () => {
       this.downloaded = null; this.reportProgress('downloading');
-      await this.token();
-      const rows = await this.request('/rest/v1/organon_sync_state?select=*&user_id=eq.' + this.session.user.id);
-      const row = rows?.[0]; if (!row) throw new Error('Esta conta ainda não tem uma cópia online.');
-      if (hash(canonical(row.payload)) !== row.checksum) throw new Error('O backup online não passou na verificação de integridade.');
-      const { organonPlugins, ...payload } = row.payload;
+      const row = await this.remote(); if (!row) throw new Error('Esta conta ainda não tem uma cópia online.');
+      if (this.conflict?.revision && (this.conflict.revision !== row.revision || this.conflict.checksum !== row.checksum)) {
+        this.conflict = row; this.publish();
+        throw new Error('A cópia da nuvem mudou. Confira a versão atual e confirme novamente.');
+      }
+      const local = await this.snapshot();
+      const packed = local ? packDocument(local, this.files, { recover: true }) : null;
+      const remotePayload = await this.readRemotePayload(row, packed ? documentSections(packed.payload) : {});
+      if (!remotePayload || hash(canonical(remotePayload)) !== row.checksum) throw new Error('O backup online não passou na verificação de integridade.');
+      const { organonPlugins, ...payload } = remotePayload;
       if (organonPlugins !== undefined && (!Array.isArray(organonPlugins) || organonPlugins.length > PLUGIN_IDS.length || new Set(organonPlugins).size !== organonPlugins.length || organonPlugins.some(id => !PLUGIN_IDS.includes(id)))) throw new Error('Lista de plugins online inválida.');
       const digests = new Set();
       function collect(value) {
@@ -275,17 +316,23 @@ class CloudSync {
       for (const group of Object.values(payload.organonFiles || {})) {
         if (group && typeof group === 'object') for (const item of Object.values(group)) for (const digest of item?.chunks || []) digests.add(digest);
       }
-      const received = new Set(); this.reportProgress('downloading', 0, digests.size);
+      const received = new Set(), needed = new Set([...digests].filter(digest => !packed?.assets.has(digest)));
+      this.reportProgress('downloading', 0, needed.size);
       const data = await unpackDocument(payload, async digest => {
+        const cached = packed?.assets.get(digest);
+        if (cached) {
+          try { return cached.load ? cached.load() : cached.bytes; } catch { /* Reread from the cloud if the local file changed. */ }
+        }
+        needed.add(digest);
         await this.token();
         const bytes = await this.request('/storage/v1/object/authenticated/' + config.bucket + '/' + this.session.user.id + '/' + digest, { binary: true });
-        received.add(digest); this.reportProgress('downloading', received.size, digests.size);
+        received.add(digest); this.reportProgress('downloading', received.size, needed.size);
         return bytes;
       }, this.files, name => { this.progress = { ...this.progress, receivedItem: name }; this.publish(); });
-      const local = this.readData();
-      if (local) {
+      const recoveryData = this.readData();
+      if (recoveryData) {
         const recovery = path.join(this.directory, 'recovery'); fs.mkdirSync(recovery, { recursive: true });
-        fs.writeFileSync(path.join(recovery, `before-cloud-${Date.now()}.json`), JSON.stringify(local));
+        fs.writeFileSync(path.join(recovery, `before-cloud-${Date.now()}.json`), JSON.stringify(recoveryData));
       }
       this.reportProgress('restoring');
       this.downloaded = { userId: this.session.user.id, revision: row.revision, checksum: row.checksum, plugins: organonPlugins };
@@ -295,7 +342,9 @@ class CloudSync {
   acceptDownload() { return this.run(async () => {
     if (!this.downloaded || this.downloaded.userId !== this.session?.user?.id) throw new Error('Nenhum backup foi carregado para esta conta.');
     if (this.downloaded.plugins) this.meta.pluginRestore = { userId: this.session.user.id, ids: this.downloaded.plugins };
-    this.ack(this.downloaded); this.downloaded = null;
+    const local = await this.snapshot();
+    const content = local && contentChecksum(sectionIndex(documentSections(packDocument(local, this.files).payload)));
+    this.ack(this.downloaded, content); this.downloaded = null;
     await this.resumePlugins(); return this.status();
   }); }
 }

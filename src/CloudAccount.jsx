@@ -74,10 +74,10 @@ export function useCloudAccount(ready, { flush, restore, refreshShared }) {
     if (!ready || !window.desktop?.cloud) return;
     let mounted = true;
     const unsubscribe = window.desktop.cloud.onStatus(value => { if (mounted) setStatus(value); });
-    window.desktop.cloud.status().then(value => {
+    window.desktop.cloud.status().then(async value => {
       if (!mounted) return;
       setStatus(value); setOpen(value.enabled !== false && !value.promptSeen && !value.user);
-      if (value.user) window.desktop.cloud.sync().catch(() => {});
+      if (value.user && await callbacks.current.flush(false) && mounted) window.desktop.cloud.sync().catch(() => {});
     }).catch(() => setError('Não foi possível consultar a conta. Continue offline.'));
     const close = window.desktop.cloud.onPrepareClose(async () => {
       await waitForImages();

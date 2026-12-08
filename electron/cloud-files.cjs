@@ -20,14 +20,20 @@ class CloudFiles {
         install: bytes => this.books.ankiMedia.install(bytes, meta) })),
     ];
   }
-  prepare(data) {
+  prepare(data, { recover = false } = {}) {
     const manifest = { version: 1, books: {}, anki: {} }, assets = new Map();
     for (const entry of this.entries(data)) {
       const { meta, kind } = entry;
       if (!validHash(meta.hash) || !Number.isInteger(meta.size) || meta.size < 1 || meta.size > entry.limit) throw new Error('Arquivo inválido para sincronizar.');
-      const file = entry.file();
-      if (fs.statSync(file).size !== meta.size) throw new Error('Arquivo local ausente ou incompleto. Exporte um backup antes de sincronizar.');
-      const bytes = fs.readFileSync(file); entry.check(bytes);
+      let file, bytes;
+      try {
+        file = entry.file();
+        if (fs.statSync(file).size !== meta.size) throw new Error('Arquivo local ausente ou incompleto. Exporte um backup antes de sincronizar.');
+        bytes = fs.readFileSync(file); entry.check(bytes);
+      } catch (error) {
+        if (!recover) throw error;
+        continue;
+      }
       const chunks = [];
       for (let offset = 0; offset < bytes.length; offset += CHUNK_SIZE) {
         const length = Math.min(CHUNK_SIZE, bytes.length - offset), digest = hash(bytes.subarray(offset, offset + length));
@@ -53,7 +59,7 @@ class CloudFiles {
       const { meta } = entry, item = manifest[entry.kind][meta.hash];
       if (!validHash(meta.hash) || !Number.isInteger(meta.size) || meta.size < 1 || meta.size > entry.limit || item?.size !== meta.size || !Array.isArray(item.chunks) || item.chunks.length !== Math.ceil(meta.size / CHUNK_SIZE) || !item.chunks.every(validHash)) throw new Error('Manifesto de arquivos online inválido.');
       try {
-        if (fs.statSync(entry.file()).size === meta.size) { entry.check(fs.readFileSync(entry.file())); onItem(meta.title || meta.name || (entry.kind === 'books' ? 'Livro' : 'Mídia de carta')); continue; }
+        if (fs.statSync(entry.file()).size === meta.size) { entry.check(fs.readFileSync(entry.file())); continue; }
       } catch { /* A missing/corrupt local file can be recovered from the verified cloud copy. */ }
       const bytes = Buffer.alloc(meta.size);
       await mapTransfers(item.chunks, async (digest, index) => {

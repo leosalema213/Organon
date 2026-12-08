@@ -1,0 +1,11 @@
+.popup-panel:has(> .reader-audio-panel) { width:320px; }
+.reader-audio-panel { display:grid; gap:12px; font-size:var(--control-font,12px); }
+.reader-audio-panel strong { font-weight:650; }
+.reader-audio-presets { display:flex; flex-wrap:wrap; gap:6px; }
+.reader-audio-presets button[aria-pressed=true] { background:var(--line); box-shadow:inset 0 0 0 1px currentColor; }
+.reader-audio-panel label { display:grid; gap:6px; }
+.reader-audio-frequency input { width:100%; min-height:var(--control-height,32px); font-size:var(--control-font,12px); }
+.reader-audio-volume input[type=range] { width:100%; margin:0; padding:0; border:0; background:transparent; min-height:0; height:20px; }
+.reader-audio-panel p { margin:0; color:var(--muted); font-size:12px; line-height:1.5; }
+.reader-audio-panel [role=alert] { color:#c97474; }
+.reader-window-actions .reader-audio-trigger.is-playing { background:var(--line); box-shadow:inset 0 -2px currentColor; }

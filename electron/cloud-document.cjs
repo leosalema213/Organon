@@ -3,11 +3,11 @@ const { mapTransfers, limitTransfers } = require('./cloud-transfer.cjs');
 const hash = value => createHash('sha256').update(value).digest('hex');
 const canonical = value => JSON.stringify(value, function (key, item) { return item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item; });
 const imagePattern = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
-function packDocument(data, files) {
+function packDocument(data, files, { recover = false } = {}) {
   // Book binaries live outside the snapshot. Never advertise an incomplete remote backup.
   if (data.books?.length && !files) throw new Error('A sincronização de livros exige acesso aos arquivos locais. Exporte um backup local completo.');
   if (Object.keys(data.anki?.media || {}).length && !files) throw new Error('A sincronização de mídia Anki exige acesso aos arquivos locais. Exporte um backup local completo.');
-  const prepared = files?.prepare(data), assets = prepared?.assets || new Map();
+  const prepared = files?.prepare(data, { recover }), assets = prepared?.assets || new Map();
   function visit(value) {
     if (typeof value === 'string') {
       const match = value.match(imagePattern);
@@ -52,4 +52,40 @@ async function unpackDocument(payload, download, files, onItem) {
   }
   return data;
 }
-module.exports = { packDocument, unpackDocument, hash, canonical };
+// Keep the index bounded: small collections can transfer individual items; large ones
+// and Anki use sections so checking for changes stays cheap.
+const itemCollections = ['plans', 'notebooks', 'books', 'reminders', 'blockKinds'];
+function documentSections(payload) {
+  return Object.fromEntries(Object.entries(payload).flatMap(([key, value]) => {
+    if (value === undefined) return [];
+    if (itemCollections.includes(key) && Array.isArray(value) && value.length && value.length <= 12) {
+      return value.map((item, i) => [`${key}->${i}`, item]);
+    }
+    return key === 'anki' && value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length
+      ? Object.entries(value).filter(([, part]) => part !== undefined).map(([name, part]) => [`anki->${name}`, part]) : [[key, value]];
+  }));
+}
+const sectionIndex = sections => Object.fromEntries(Object.entries(sections).map(([key, value]) => [key, hash(canonical(value))]));
+function contentChecksum(index) {
+  // Opening the app can prepare a different block. Study time and completions are in records.
+  const { active, ...content } = index;
+  return hash(canonical(content));
+}
+function usableIndex(index) {
+  return index && typeof index === 'object' && !Array.isArray(index) && Object.keys(index).length <= 100 &&
+    Object.entries(index).every(([key, digest]) => (/^(?:anki->)?[a-zA-Z][a-zA-Z0-9_]{0,48}$/.test(key) ||
+      /^(?:plans|notebooks|books|reminders|blockKinds)->(?:[0-9]|1[01])$/.test(key)) &&
+      !['constructor', 'prototype'].includes(key) && typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest));
+}
+function joinSections(parts) {
+  const payload = Object.fromEntries([...parts].filter(([key]) => !key.includes('->')));
+  for (const [key, value] of parts) {
+    if (!key.includes('->')) continue;
+    const [group, subkey] = key.split('->');
+    if (parts.has(group)) throw new Error('Índice de dados online inválido.');
+    if (!Object.hasOwn(payload, group)) payload[group] = group === 'anki' ? Object.create(null) : [];
+    payload[group][subkey] = value;
+  }
+  return payload;
+}
+module.exports = { packDocument, unpackDocument, hash, canonical, documentSections, sectionIndex, contentChecksum, usableIndex, joinSections };

@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## 0.8.3
+
+- Adicionar som de fundo aos leitores de PDF e e-books: ruídos branco e marrom, binaural ajustável com última frequência salva, volume e iniciar/pausar em popup ao lado de maximizar. Corrigir as extremidades da barra de volume.
+- Evitar avisos de sincronização quando os dados da nuvem e do computador são iguais. Ao trazer uma revisão diferente, baixar os dados alterados e reaproveitar os arquivos locais conferidos.
+
 ## 0.8.2
 
 - Confirmar a exclusão de notas do Anki em um modal separado e continuar a revisão na próxima carta disponível, preservando o histórico.

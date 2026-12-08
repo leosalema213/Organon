@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { loadPdf, TextLayer } from './pdf-runtime.js';
 import { ChevronLeft, ChevronRight, Copy, Maximize2, Minus, Plus, X } from 'lucide-react';
 import { bookPosition } from './books.js';
+import ReaderAudio from './ReaderAudio.jsx';
 
 function PdfPage({ pdf, number, scale, onReady, onError }) {
   const canvas = useRef(), text = useRef(), [size, setSize] = useState(null);
@@ -30,7 +31,7 @@ function PdfPage({ pdf, number, scale, onReady, onError }) {
   return <div className="pdf-sheet" style={size || undefined} role="document" aria-label={`Página ${number}`}><canvas ref={canvas} aria-hidden="true" /><div className="textLayer" ref={text} /></div>;
 }
 
-export default function PdfReader({ book, onChange, onClose, saveError, onAnki }) {
+export default function PdfReader({ book, onChange, onClose, saveError, onAnki, readerAudioFrequency, onReaderAudioFrequencyChange }) {
   const [pdf, setPdf] = useState(null), [error, setError] = useState('');
   const [number, setNumber] = useState(book.page), [jump, setJump] = useState(String(book.page));
   const [view, setView] = useState(book.view), [dimensions, setDimensions] = useState({ width: 800, height: 650 }), [pageSize, setPageSize] = useState({ width: 595, height: 842 });
@@ -100,7 +101,7 @@ export default function PdfReader({ book, onChange, onClose, saveError, onAnki }
   const scale = Math.max(0.1, Math.min((dimensions.width - 60) / view.spread / pageSize.width, (dimensions.height - 36) / pageSize.height)) * view.zoom;
   const ready = page => latest.current.onChange(previous => ({ ...bookPosition(previous, latest.current.number, latest.current.pdf.numPages), furthestPage: Math.max(previous.furthestPage, page) }));
   return <section ref={root} className="book-reader" role="dialog" aria-modal="true" aria-label={`Lendo ${book.title}`}>
-    <header className="drag"><div><small>LEITURA · PDF</small><h2>{book.title}</h2></div><div className="reader-window-actions no-drag"><button title="Maximizar ou restaurar janela" aria-label="Maximizar ou restaurar janela" onClick={() => window.desktop?.maximize()}><Maximize2 size={18} /></button><button onClick={onClose} aria-label="Fechar leitor"><X size={20} /></button></div></header>
+    <header className="drag"><div><small>LEITURA · PDF</small><h2>{book.title}</h2></div><div className="reader-window-actions no-drag"><ReaderAudio key={book.hash} savedFrequency={readerAudioFrequency} onFrequencyChange={onReaderAudioFrequencyChange} /><button title="Maximizar ou restaurar janela" aria-label="Maximizar ou restaurar janela" onClick={() => window.desktop?.maximize()}><Maximize2 size={18} /></button><button onClick={onClose} aria-label="Fechar leitor"><X size={20} /></button></div></header>
     <div className="reader-toolbar">
       <label>Páginas<select aria-label="Páginas por tela" value={view.spread} onChange={e => settings({ spread: Number(e.target.value) })}><option value="1">1</option><option value="2">2</option></select></label>
       <label>Zoom<select aria-label="Zoom do PDF" value={view.zoom} onChange={e => settings({ zoom: Number(e.target.value) })}>{[0.5, 0.75, 1, 1.25, 1.5, 2, 3].map(zoom => <option key={zoom} value={zoom}>{zoom === 1 ? 'Ajustar à tela' : `${zoom * 100}%`}</option>)}</select></label>
